@@ -12,14 +12,18 @@ app.use(bodyParser.json());
 
 /* ── DB connection ─────────────────────────────────── */
 const db = mysql.createConnection({
-  host:     "localhost",
-  user:     "root",
-  password: "Prashu@32124",
-  database: "vaiga_db",
+  host: process.env.DB_HOST,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME,
+  port: process.env.DB_PORT
 });
 
 db.connect((err) => {
-  if (err) { console.error("❌ DB Connection Failed:", err); return; }
+  if (err) {
+    console.error("❌ DB Connection Failed:", err);
+    return;
+  }
   console.log("✅ Connected to MariaDB");
 });
 
