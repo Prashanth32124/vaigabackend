@@ -387,6 +387,39 @@ app.get('/api/chat', async (req, res) => {
   }
 
 })
+app.put('/api/chat/:id', async (req, res) => {
+
+  try {
+
+    const updated = await Chat.findByIdAndUpdate(
+
+      req.params.id,
+
+      req.body,
+
+      {
+
+        new: true
+
+      }
+
+    )
+
+    res.json(updated)
+
+  } catch (err) {
+
+    console.log(err)
+
+    res.status(500).json({
+
+      error: 'Update failed'
+
+    })
+
+  }
+
+})
 /* ─────────────────────────────────────────────
    Server
 ───────────────────────────────────────────── */
