@@ -1,105 +1,400 @@
-const express    = require("express");
-const cors       = require("cors");
-const bodyParser = require("body-parser");
-const mysql      = require("mysql2");
-const bcrypt     = require("bcrypt");
+require('dotenv').config()
 
-const SALT_ROUNDS = 10;
+const express  = require('express')
+const cors     = require('cors')
+const bcrypt   = require('bcrypt')
+const jwt      = require('jsonwebtoken')
+const mongoose = require('mongoose')
 
-const app = express();
-app.use(cors());
-app.use(bodyParser.json());
+const app = express()
 
-/* ── DB connection ─────────────────────────────────── */
-const db = mysql.createConnection({
-  host: process.env.DB_HOST,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME,
-  port: process.env.DB_PORT
-});
+app.use(cors())
+app.use(express.json())
 
-db.connect((err) => {
-  if (err) {
-    console.error("❌ DB Connection Failed:", err);
-    return;
-  }
-  console.log("✅ Connected to MariaDB");
-});
+/* ─────────────────────────────────────────────
+   MongoDB Connection
+───────────────────────────────────────────── */
 
-/* ── SIGNUP ────────────────────────────────────────── */
-app.post("/signup", async (req, res) => {
-  const { first, last, email, password } = req.body;
+mongoose.connect(process.env.MONGO_URI, {
 
-  if (!first || !last || !email || !password) {
-    return res.status(400).json({ message: "All fields required" });
-  }
+  useNewUrlParser: true,
+  useUnifiedTopology: true
+
+})
+.then(() => {
+
+  console.log('✅ MongoDB Connected')
+
+})
+.catch(err => {
+
+  console.log('Mongo Error:', err)
+
+})
+
+/* ─────────────────────────────────────────────
+   Schemas
+───────────────────────────────────────────── */
+
+const UserSchema = new mongoose.Schema({
+
+  name: String,
+
+  email: {
+
+    type: String,
+    unique: true
+
+  },
+
+  password: String
+
+}, {
+
+  timestamps: true
+
+})
+
+const ChatSchema = new mongoose.Schema({
+
+  userId: {
+
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+
+  },
+
+  title: String,
+
+  messages: [
+
+    {
+
+      role: String,
+      text: String
+
+    }
+
+  ]
+
+}, {
+
+  timestamps: true
+
+})
+
+const User = mongoose.model('User', UserSchema)
+
+const Chat = mongoose.model('Chat', ChatSchema)
+
+/* ─────────────────────────────────────────────
+   Signup
+───────────────────────────────────────────── */
+
+app.post('/api/signup', async (req, res) => {
 
   try {
-    // 1. Check if user already exists
-    const checkUser = "SELECT * FROM users WHERE email = ?";
-    db.query(checkUser, [email], async (err, result) => {
-      if (err) return res.status(500).json({ message: "DB error", error: err });
 
-      if (result.length > 0) {
-        return res.status(400).json({ message: "User already exists" });
+    const {
+
+      name,
+      email,
+      password
+
+    } = req.body
+
+    const existingUser = await User.findOne({
+
+      email
+
+    })
+
+    if (existingUser) {
+
+      return res.status(400).json({
+
+        error: 'User already exists'
+
+      })
+
+    }
+
+    const hashedPassword = await bcrypt.hash(
+
+      password,
+      10
+
+    )
+
+    const user = await User.create({
+
+      name,
+      email,
+      password: hashedPassword
+
+    })
+
+    const token = jwt.sign(
+
+      {
+
+        id: user._id
+
+      },
+
+      process.env.JWT_SECRET
+
+    )
+
+    res.json({
+
+      token,
+
+      user: {
+
+        _id: user._id,
+        name: user.name,
+        email: user.email
+
       }
 
-      // 2. Hash the password
-      const hashedPassword = await bcrypt.hash(password, SALT_ROUNDS);
-
-      // 3. Insert user with hashed password
-      const insertUser = `
-        INSERT INTO users (first_name, last_name, email, password)
-        VALUES (?, ?, ?, ?)
-      `;
-      db.query(insertUser, [first, last, email, hashedPassword], (err) => {
-        if (err) return res.status(500).json({ message: "DB error", error: err });
-        res.json({ message: "Signup successful ✅" });
-      });
-    });
+    })
 
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Server error" });
-  }
-});
 
-/* ── LOGIN ─────────────────────────────────────────── */
-app.post("/login", (req, res) => {
-  const { email, password } = req.body;
+    console.log(err)
 
-  if (!email || !password) {
-    return res.status(400).json({ message: "All fields required" });
+    res.status(500).json({
+
+      error: 'Signup failed'
+
+    })
+
   }
 
-  // 1. Find user by email only (never compare plain password in SQL)
-  const sql = "SELECT * FROM users WHERE email = ?";
-  db.query(sql, [email], async (err, result) => {
-    if (err) return res.status(500).json({ message: "DB error", error: err });
+})
 
-    if (result.length === 0) {
-      return res.status(401).json({ message: "Invalid credentials ❌" });
+/* ─────────────────────────────────────────────
+   Login
+───────────────────────────────────────────── */
+
+app.post('/api/login', async (req, res) => {
+
+  try {
+
+    const {
+
+      email,
+      password
+
+    } = req.body
+
+    const user = await User.findOne({
+
+      email
+
+    })
+
+    if (!user) {
+
+      return res.status(400).json({
+
+        error: 'Invalid email'
+
+      })
+
     }
 
-    const user = result[0];
+    const validPassword = await bcrypt.compare(
 
-    // 2. Compare entered password with stored hash
-    const match = await bcrypt.compare(password, user.password);
+      password,
+      user.password
 
-    if (!match) {
-      return res.status(401).json({ message: "Invalid credentials ❌" });
+    )
+
+    if (!validPassword) {
+
+      return res.status(400).json({
+
+        error: 'Invalid password'
+
+      })
+
     }
 
-    // 3. Never send password hash back to client
-    const { password: _pw, ...safeUser } = user;
-    res.json({ message: "Login successful ✅", user: safeUser });
-  });
-});
+    const token = jwt.sign(
 
-/* ── SERVER ────────────────────────────────────────── */
-const PORT = process.env.PORT || 5000;
+      {
+
+        id: user._id
+
+      },
+
+      process.env.JWT_SECRET
+
+    )
+
+    res.json({
+
+      token,
+
+      user: {
+
+        _id: user._id,
+        name: user.name,
+        email: user.email
+
+      }
+
+    })
+
+  } catch (err) {
+
+    console.log(err)
+
+    res.status(500).json({
+
+      error: 'Login failed'
+
+    })
+
+  }
+
+})
+
+/* ─────────────────────────────────────────────
+   Save Chat
+───────────────────────────────────────────── */
+
+app.post('/api/chat/save', async (req, res) => {
+
+  try {
+
+    const {
+
+      userId,
+      title,
+      messages
+
+    } = req.body
+
+    const chat = await Chat.create({
+
+      userId,
+      title,
+      messages
+
+    })
+
+    res.json(chat)
+
+  } catch (err) {
+
+    console.log(err)
+
+    res.status(500).json({
+
+      error: 'Chat save failed'
+
+    })
+
+  }
+
+})
+
+/* ─────────────────────────────────────────────
+   Get Chats
+───────────────────────────────────────────── */
+
+app.get('/api/chat/:userId', async (req, res) => {
+
+  try {
+
+    const chats = await Chat.find({
+
+      userId: req.params.userId
+
+    }).sort({
+
+      createdAt: -1
+
+    })
+
+    res.json(chats)
+
+  } catch (err) {
+
+    console.log(err)
+
+    res.status(500).json({
+
+      error: 'Failed to load chats'
+
+    })
+
+  }
+
+})
+
+/* ─────────────────────────────────────────────
+   Delete Chat
+───────────────────────────────────────────── */
+
+app.delete('/api/chat/:id', async (req, res) => {
+
+  try {
+
+    await Chat.findByIdAndDelete(
+
+      req.params.id
+
+    )
+
+    res.json({
+
+      success: true
+
+    })
+
+  } catch (err) {
+
+    console.log(err)
+
+    res.status(500).json({
+
+      error: 'Delete failed'
+
+    })
+
+  }
+
+})
+app.get('/api/chat', async (req, res) => {
+
+  try {
+
+    const chats = await Chat.find()
+      .sort({ createdAt: -1 })
+
+    res.json(chats)
+
+  } catch (err) {
+
+    res.status(500).json({
+      error: 'Failed to load chats'
+    })
+
+  }
+
+})
+/* ─────────────────────────────────────────────
+   Server
+───────────────────────────────────────────── */
+
+const PORT = process.env.PORT || 5000
 
 app.listen(PORT, () => {
-  console.log(`🔥 Server running on port ${PORT}`);
-});
+
+  console.log(`🚀 Server running on ${PORT}`)
+
+})
